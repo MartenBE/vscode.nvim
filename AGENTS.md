@@ -4,7 +4,7 @@ Guidance for coding agents working in this repository.
 
 ## What this is
 
-`vscode.nvim` is a Neovim colorscheme plugin: pure Lua, no build step, no dependencies. It ports VS Code's Dark Modern / Light Modern themes, with syntax colors from Dark+ / Light+. Plugin managers load the repo directly, so the repo layout *is* the runtime layout (`colors/`, `lua/`, `after/`). `extra/` holds matching color schemes for other tools (terminals, fzf, i3, zathura, …) and is not loaded by Neovim.
+`vscode.nvim` is a Neovim colorscheme plugin: pure Lua, no build step, no dependencies. It ports VS Code's Dark Modern / Light Modern themes, with syntax colors from Dark+ / Light+. Plugin managers load the repo directly, so the repo layout *is* the runtime layout (`colors/`, `lua/`).
 
 ## Commands
 
@@ -37,7 +37,7 @@ Commits use conventional-commit prefixes (`feat:`, `fix:`, …).
 
 ## Architecture
 
-Load path: `colors/vscode.lua` (what `:colorscheme vscode` runs) → `require("vscode").load(style?)` in `lua/vscode/init.lua`. `load()` then:
+Load path: `colors/vscode.lua` (what `:colorscheme vscode` runs) → `require('vscode').load(style?)` in `lua/vscode/init.lua`. `load()` then:
 
 1. clears highlights
 2. sets `vim.o.background` from `style` or `opts.style`
@@ -61,9 +61,8 @@ Load path: `colors/vscode.lua` (what `:colorscheme vscode` runs) → `require("v
   - Use palette keys only, never literal hex.
   - `default_fg` is `editor.foreground`. `editor_background` is `d_black_3000` / `l_white_3000`, or `"NONE"` when `opts.transparent`. Use these locals, not raw keys, wherever the editor's foreground or background is meant, so `transparent = true` keeps working.
 - **`lua/vscode/utils.lua`**: maps the palette onto `vim.g.terminal_color_0..15` (VS Code's `terminal.ansi*`).
-- **`lua/lualine/themes/vscode.lua`**: a separate lualine theme with its **own hardcoded hex palette**, independent of `colors.lua`. It branches on `vim.o.background` when it is required. Lualine finds it through `runtimepath`, not through `require("vscode")`. Palette changes don't reach it on their own.
-- **`after/queries/`**: a few Treesitter query overrides for JavaScript, JSX and TypeScript (e.g. `export` as `@keyword.import`, `break` as `@keyword.repeat`/`@keyword.conditional`, JSX component tags) so these tokens get VS Code's colors. They are documented under "Warnings" in the README. Keep them, but don't add new overrides lightly: prefer coloring the existing nvim-treesitter capture groups in `theme.lua`.
-- **`extra/`**: hand-maintained color schemes for other tools. The terminal schemes (alacritty, foot, ghostty, kitty, wezterm, Windows Terminal, Xresources, i3, linux-console, zellij) mirror `utils.lua`'s 16 ANSI colors plus `Normal` (fg/bg) and `Visual` from the snapshots; their cursor is VS Code's terminal cursor (`terminalCursor.foreground`, falling back to `terminal.foreground`), not the editor's `Cursor`. Palette changes don't reach them on their own: update them by hand when those colors change. galaxyline has its own palette.
+- **`lua/lualine/themes/vscode.lua`**: a separate lualine theme with its **own hardcoded hex palette**, independent of `colors.lua`. It branches on `vim.o.background` when it is required. Lualine finds it through `runtimepath`, not through `require('vscode')`. Palette changes don't reach it on their own.
+- **Treesitter captures are used as-is.** The plugin ships no `after/queries` overrides. Where nvim-treesitter captures a token differently from VS Code's scopes (e.g. `async` as `@keyword.coroutine`, JSX components as `@tag`), accept upstream's capture. Don't add query overrides; color the existing capture groups in `theme.lua` instead.
 
 ### Light and dark
 
@@ -90,6 +89,163 @@ The tests only detect changes. `tests/snapshots/{dark,light}.txt` list every hig
 - `tests/palette.lua` prints every palette key with its value (sorted by theme, family and numeric rank) into `tests/snapshots/palette.txt`. On a mismatch `run.sh` lists the keys that were removed or changed value as BREAKING; if only keys were added, it says so and the snapshot just needs regenerating.
 - Not covered: the lualine theme and `vim.g.terminal_color_*`.
 - `run.sh` only checks. Regenerating a snapshot is a deliberate manual step (commands above). In a PR that changes colors, the snapshot diff is what gets reviewed, so check that it contains only the changes you meant to make.
+
+## Checking the colors against VS Code
+
+Target: Dark Modern / Light Modern on the `main` branch of `microsoft/vscode`. Never judge a color from memory or from an installed VS Code; read the current sources.
+
+Last verified commit: `19202fa5a840df09446f3f1804fb5ecf3e6a9d9e` (2027-01-01). Step 4 says when to update this hash and date.
+
+### 1. See what VS Code changed since then
+
+Run this from the repo root with bash. It needs only `curl`, `git` and `diff`:
+
+```bash
+old=$(sed -n 's/^Last verified commit: `\([0-9a-f]*\)`.*/\1/p' AGENTS.md)
+new=$(git ls-remote https://github.com/microsoft/vscode refs/heads/main | cut -f1)
+dir=$(mktemp -d)
+files="
+extensions/git/package.json
+extensions/theme-defaults/themes/dark_modern.json
+extensions/theme-defaults/themes/dark_plus.json
+extensions/theme-defaults/themes/dark_vs.json
+extensions/theme-defaults/themes/light_modern.json
+extensions/theme-defaults/themes/light_plus.json
+extensions/theme-defaults/themes/light_vs.json
+src/vs/editor/common/core/editorColorRegistry.ts
+src/vs/editor/contrib/folding/browser/foldingDecorations.ts
+src/vs/editor/contrib/parameterHints/browser/parameterHintsWidget.ts
+src/vs/editor/contrib/suggest/browser/suggestWidget.ts
+src/vs/editor/contrib/symbolIcons/browser/symbolIcons.ts
+src/vs/editor/contrib/wordHighlighter/browser/highlightDecorations.ts
+src/vs/platform/theme/common/colorUtils.ts
+src/vs/platform/theme/common/colors/baseColors.ts
+src/vs/platform/theme/common/colors/editorColors.ts
+src/vs/platform/theme/common/colors/listColors.ts
+src/vs/platform/theme/common/colors/miscColors.ts
+src/vs/platform/theme/common/colors/quickpickColors.ts
+src/vs/platform/theme/common/tokenClassificationRegistry.ts
+src/vs/workbench/common/theme.ts
+src/vs/workbench/contrib/debug/browser/callStackEditorContribution.ts
+src/vs/workbench/contrib/scm/common/quickDiff.ts
+src/vs/workbench/contrib/terminal/common/terminalColorRegistry.ts
+"
+for f in $files; do
+    echo "old/$f $old/$f"
+    echo "new/$f $new/$f"
+done | xargs -n 2 -P 8 sh -c 'curl -fsS --create-dirs -o "$0/$1" "https://raw.githubusercontent.com/microsoft/vscode/$2" || echo "FAILED $1"' "$dir"
+echo "old=$old new=$new dir=$dir"
+diff -ru "$dir/old" "$dir/new"
+```
+
+- Any `FAILED` line makes the check incomplete. If a file moved, find its new location by searching the VS Code repo for `registerColor('<key>'`, and update the list above.
+- No diff: nothing changed upstream. That doesn't show that this repo matches VS Code; only the full check below does. If there is a diff, ignore changes that aren't colors, and look up each changed key or scope in the tables below. A changed key that other keys refer to changes those too.
+- When asked for a full check, or when a mapping is in doubt, also resolve every row of the tables from `$dir/new` and compare it with `tests/snapshots/{dark,light}.txt` (links are already resolved there; `theme.lua` has the link targets).
+
+### 2. Resolve a UI color key
+
+1. Look in `dark_modern.json` / `light_modern.json`, then follow `include`: Modern → Plus (`*_plus.json`) → VS (`*_vs.json`). The first file that sets the key wins. These files contain comments and trailing commas, so a strict JSON parser rejects them.
+2. If none does, use the built-in default: `registerColor('<key>', …)` in the `.ts` files, the map in `terminalColorRegistry.ts` for `terminal.ansi*`, or `contributes.colors` in `extensions/git/package.json` for `gitDecoration.*`. Use its `dark` or `light` value, not `hcDark` / `hcLight`.
+3. A default may name another key or a variable holding one: resolve that key from step 1. `transparent(c, x)` multiplies the alpha of `c` by `x`; `ifDefinedThenElse(k, a, b)` is `a` only if the theme files set `k`, else `b`; `oneOf(a, b, …)` is the first one that resolves to a color (skip `null`). Other helpers are in `src/vs/platform/theme/common/colorUtils.ts`.
+4. Blend a color with alpha (`#RRGGBBAA`) per channel: `round(color * a + surface * (1 - a))`, with `a = AA / 255`. Round only the result: keep the alpha from `transparent()` as a fraction, or some colors come out one step off. The surface is `editor.background`, unless the table says otherwise.
+
+Where a row names no fg, bg or sp, compare the one attribute the group sets to a color, or fg if it sets both.
+
+| Groups | VS Code key |
+|---|---|
+| `Normal` fg / bg | `editor.foreground` / `editor.background` |
+| `Cursor` bg | `editorCursor.foreground` |
+| `CursorLine` | `editor.lineHighlightBorder` |
+| `LineNr`, `CursorLineNr` | `editorLineNumber.foreground`, `editorLineNumber.activeForeground` |
+| `Visual`, `VisualNOS` | `editor.selectionBackground`, `editor.inactiveSelectionBackground` |
+| `IncSearch`, `Search` | `editor.findMatchBackground`, `editor.findMatchHighlightBackground` |
+| `MatchParen` bg / sp | `editorBracketMatch.background` / `editorBracketMatch.border` |
+| `NonText`, `Whitespace` | `editorWhitespace.foreground` |
+| `Folded` | `editor.foldBackground` |
+| `VertSplit` | `editorGroup.border` |
+| `ErrorMsg`, `WarningMsg` | `errorForeground`, `editorWarning.foreground` |
+| `WinBar` | `breadcrumb.foreground` |
+| `DiffAdd`, `DiffChange` | `diffEditor.insertedLineBackground` |
+| `DiffDelete` | `diffEditor.removedLineBackground` |
+| `DiffText` | `diffEditor.insertedTextBackground`, blended onto `DiffAdd` |
+| `NeogitDiffDeleteHighlight` bg | `diffEditor.removedTextBackground`, blended onto `DiffDelete` |
+| `Pmenu` fg / bg | `editorSuggestWidget.foreground` / `.background` |
+| `PmenuSel` fg / bg | `editorSuggestWidget.selectedForeground` / `.selectedBackground` |
+| `TelescopeSelection`, `SnacksPickerListCursorLine` fg / bg | `quickInputList.focusForeground` / `.focusBackground` (links to `PmenuSel`; unlink them if the values ever differ) |
+| `PmenuMatch`, `PmenuMatchSel` | `editorSuggestWidget.highlightForeground`, `.focusHighlightForeground` |
+| `PmenuThumb`, `ScrollView` | `scrollbarSlider.background`, blended onto `Pmenu` bg and `editor.background` respectively |
+| `NormalFloat` bg | `editorWidget.background` |
+| `FloatBorder`, `TelescopePromptBorder` | `editorWidget.border`, blended onto `editorWidget.background` and `editor.background` respectively |
+| `StatusLine` fg / bg | `statusBar.foreground` / `statusBar.background` |
+| `MiniStatuslineDevinfo` bg | `statusBar.border` |
+| `MiniStatuslineModeNormal` fg / bg | `statusBarItem.remoteForeground` / `.remoteBackground` |
+| `TabLine` fg / bg | `tab.inactiveForeground` / `tab.inactiveBackground` |
+| `TabLineSel` fg / bg | `tab.activeForeground` / `tab.activeBackground` |
+| `TabLineFill` bg | `editorGroupHeader.tabsBackground` |
+| `BufferLineIndicatorSelected` | `tab.activeBorderTop` |
+| `NvimTreeNormal` fg / bg, `NvimTreeVertSplit` fg | `sideBar.foreground` / `sideBar.background`, `sideBar.border` |
+| `NvimTreeCursorLine` | `list.hoverBackground` |
+| `TelescopeMultiSelection` fg / bg | `list.activeSelectionForeground` / `list.activeSelectionBackground` |
+| `GitSignsAdd`, `GitSignsChange`, `GitSignsDelete`, and the same `GitGutter*` groups | `editorGutter.addedBackground`, `.modifiedBackground`, `.deletedBackground` |
+| `LuaLineDiffAdd`, `LuaLineDiffChange`, `LuaLineDiffDelete` | `gitDecoration.addedResourceForeground`, `.modifiedResourceForeground`, `.deletedResourceForeground` |
+| `NvimTreeGitNew`, `…Renamed`, `…Staged`, `…Ignored`, `…Merge` | `gitDecoration.untrackedResourceForeground`, `.renamed…`, `.stageModified…`, `.ignored…`, `.conflicting…` |
+| `IblIndent`, `IblScope` | `editorIndentGuide.background1`, `editorIndentGuide.activeBackground1` |
+| `DiagnosticError`, `…Warn`, `…Info`, `…Hint` | `editorError.foreground`, `editorWarning.…`, `editorInfo.…`, `editorHint.…` |
+| `LspReferenceText`, `LspReferenceWrite` | `editor.wordHighlightBackground`, `editor.wordHighlightStrongBackground` |
+| `LspInlayHint` fg / bg | `editorInlayHint.foreground` / `editorInlayHint.background` |
+| `LspCodeLens` | `editorCodeLens.foreground` |
+| `LspSignatureActiveParameter` | `editorHoverWidget.highlightForeground` |
+| `CmpItemMenu`, `CmpGhostText` | `descriptionForeground`, `editorGhostText.foreground` |
+| `CmpItemKind*` | `symbolIcon.*Foreground` (`Enum` = `enumerator`, `EnumMember` = `enumeratorMember`); `Value` has no key and uses `editor.foreground`; plain `CmpItemKind` is a link to `Pmenu` |
+| `RainbowDelimiterRed`, `…Yellow`, `…Blue` | `editorBracketHighlight.foreground1`, `2`, `3` |
+| `debugPC` | `editor.stackFrameHighlightBackground` |
+| `vim.g.terminal_color_0..15` (`utils.lua`) | `terminal.ansi*` |
+| lualine `bg`, `bg2`, `fg`, `blue`, `accent_fg`, `inactive` | `statusBar.background`, `statusBar.border`, `statusBar.foreground`, `statusBarItem.remoteBackground`, `.remoteForeground`, `tab.inactiveForeground` |
+
+Terminal and lualine colors aren't in the snapshots: compare them by reading `utils.lua` and `lua/lualine/themes/vscode.lua`.
+
+Differences that are on purpose, not outdated colors:
+
+- `ColorColumn` uses the `CursorLine` color, not `editorRuler.foreground`: VS Code draws a thin line, Neovim fills the whole column.
+- Lualine's other mode colors have no VS Code counterpart.
+- `@lsp.type.comment.c` and `@lsp.type.comment.cpp` are faded, not comment-colored: clangd reports inactive preprocessor regions as comments.
+- `@lsp.type.keyword` has the `@keyword` color, not `keyword.control`: a server can report every keyword as this type, which would override Treesitter's distinction between `function` and `if`. `@lsp.typemod.keyword.controlFlow` has the `keyword.control` color.
+
+### 3. Resolve a syntax color
+
+Syntax colors are the `tokenColors` rules of the same `include` chain. A rule for `a.b` also matches `a.b.c`. The most specific matching scope wins, a parent selector (`source.css entity.name.tag`) adds specificity, and the including file wins ties. Text that no rule matches has `editor.foreground`. `tokenClassificationRegistry.ts` maps LSP semantic tokens to scopes, and `semanticTokenColors` in the theme files overrides a few. The `@lsp.*` groups have no rows, but are part of the full check: resolve the scope registered for their type (and modifier) and compare the color. If several scopes are registered, use the first one that a theme rule matches; if there are none but a supertype is named (`member` → `method`), use the supertype's. Skip types and modifiers that VS Code doesn't register.
+
+| Groups | Scope |
+|---|---|
+| `@comment`, `@string`, `@number`, `@boolean` | `comment`, `string`, `constant.numeric`, `constant.language` |
+| `@string.regexp`, `@string.escape` | `string.regexp`, `constant.character.escape` |
+| `@keyword`, `@keyword.conditional`, `@operator` | `keyword`, `keyword.control`, `keyword.operator` |
+| `@function`, `@type`, `@module` | `entity.name.function`, `entity.name.type`, `entity.name.namespace` |
+| `@type.builtin`, `@type.builtin.c` | `support.type`, `storage.type` |
+| `@variable`, `@constant`, `@label` | `variable`, `variable.other.constant`, `entity.name.label` |
+| `@character.printf`, `@punctuation.special` | `constant.other.placeholder`, `punctuation.definition.template-expression.begin` |
+| `@tag`, `@tag.attribute`, `@tag.delimiter` | `entity.name.tag`, `entity.other.attribute-name`, `punctuation.definition.tag` |
+| `@tag.css`, `@type.css` | `source.css entity.name.tag.css`, `source.css entity.other.attribute-name.class.css` |
+| `@property.css`, `@string.css` | `support.type.property-name.css`, `support.constant.property-value.css` |
+| `@property.json`, `@property.yaml`, `@string.yaml` | `support.type.property-name.json`, `entity.name.tag.yaml`, `string.unquoted.plain.out.yaml` |
+| `@string.html`, `@string.xml` | `string.quoted.double.html`, `string.quoted.double.xml` |
+| `@markup.heading`, `@markup.strong`, `@markup.italic`, `@markup.raw` | `markup.heading`, `markup.bold`, `markup.italic`, `markup.inline.raw` |
+| `@markup.list`, `@punctuation.special.markdown` | `punctuation.definition.list.begin.markdown`, `punctuation.definition.quote.begin.markdown` |
+| `@diff.plus`, `@diff.minus`, `@diff.delta` | `markup.inserted`, `markup.deleted`, `markup.changed` |
+
+The older per-language groups (from `-- Markdown` through `-- YAML` in `theme.lua`) should have the same color as the Treesitter group for the same kind of token. They aren't part of the full check; check them when asked, or when a syntax color changes. To see which text a group matches, read the syntax file that defines it: `$VIMRUNTIME/syntax/` or the language's syntax plugin (the `js*` groups are from pangloss/vim-javascript; most `typescript*` groups are in `$VIMRUNTIME/syntax/shared/typescriptcommon.vim`). For VS Code's scope of that text, read its grammar in `extensions/<language>/syntaxes/`, e.g. `extensions/typescript-basics/syntaxes/TypeScript.tmLanguage.json`. If a group covers several kinds of text, use the color of the most common kind; if none stands out, leave it and report it. Also check which other groups link to it: `typescriptLabel`, for example, colors object keys too, so it's the variable color on purpose.
+
+### 4. Report and update
+
+Start the report with one of these lines, so the outcome is clear at a glance:
+
+- `✅ UP TO DATE: no differences with VS Code <short commit> (<date>)`
+- `❌ DIFFERENCES FOUND: <number> groups differ from VS Code <short commit> (<date>)`
+- `⚠️ INCOMPLETE: <what couldn't be checked>; <number> differences found so far`
+
+Use `UP TO DATE` only after a full check in which every row was resolved and compared. An empty diff in step 1 alone is `INCOMPLETE`: say that nothing changed upstream, but the full check wasn't done. Differences listed above as on purpose don't count. If you fixed the differences, still start with `DIFFERENCES FOUND` and add `, all fixed` or `, <number> fixed`.
+
+Below that line, report each difference (group, theme, key, current value, VS Code's value), anything you couldn't resolve, and what you didn't check. If asked only to check, change nothing but report. When fixing a color, follow the palette key rules under Architecture, update every group that plays the same role (and lualine, which has its own hex values), then regenerate the snapshots and read the diff. Update the last verified commit only when every difference in the full check is fixed or listed above as on purpose; open questions about the older per-language groups don't block it.
 
 ## Adding plugin support
 
